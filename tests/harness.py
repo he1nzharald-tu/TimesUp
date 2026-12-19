@@ -41,11 +41,12 @@ def free_port():
 
 
 @contextlib.contextmanager
-def server(root=REPO):
-    """Statischer Webserver für die App auf einem freien Port."""
+def server(root=REPO, log=None):
+    """Statischer Webserver für die App auf einem freien Port (log: Datei für das Anfrage-Protokoll)."""
     port = free_port()
+    out = open(log, "w") if log else subprocess.DEVNULL
     p = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "-d", str(root), "--bind", "127.0.0.1"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=out, stderr=out)
     for _ in range(50):
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", port)) == 0:

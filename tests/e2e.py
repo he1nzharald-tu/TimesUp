@@ -6,11 +6,13 @@ Aufruf im Repo-Ordner:
 """
 import copy
 import json
+import os
 import re
 import subprocess
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -598,7 +600,8 @@ def test_update_banner(b, base_unused):
     root = tmp / "app"
     sw0 = (root / "service-worker.js").read_text()   # Ausgangsversion ohne Sonderregel für v1/v2
     (root / "service-worker.js").write_text(re.sub(r"CACHE_VERSION = '[^']+'", "CACHE_VERSION = 'test-alt'", sw0))
-    with server(root) as base:
+    log = tmp / "server.log"
+    with server(root, log=log) as base:
         ctx = b.new_context(service_workers="allow")
         pg = ctx.new_page()
         pg.goto(base + "/index.html")
@@ -620,7 +623,15 @@ def test_update_banner(b, base_unused):
             if st == "none":
                 pg.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => null)")
             pg.wait_for_timeout(2000)
-        assert pg.evaluate(state_js) == "waiting", "neue Version wurde nicht installiert"
+        if pg.evaluate(state_js) != "waiting":
+            # Fehlersuche: was hat der Server gesehen, und lässt sich jede App-Datei laden?
+            lines = log.read_text(errors="replace").splitlines()
+            print("Server-Protokoll (Auszug):", *[l for l in lines if "service-worker.js" in l or '" 4' in l or '" 5' in l or "Error" in l or "Traceback" in l][-30:], sep="\n  ")
+            files = re.findall(r"^  '([^']+)'", (root / "service-worker.js").read_text(), re.M)
+            bad = pg.evaluate("""async files => { const out = [];
+                for (const f of files) { try { const r = await fetch(f, { cache: 'reload' }); if (!r.ok) out.push(f + ' ' + r.status); }
+                catch (e) { out.push(f + ' ' + e.message); } } return out; }""", files)
+            raise AssertionError("neue Version wurde nicht installiert: %s, nicht ladbar: %s" % (pg.evaluate(state_js), bad))
         pg.wait_for_selector("#updateBanner:not([hidden])", timeout=10000)
         assert pg.locator("#updateBanner").is_visible()
         old = pg.evaluate("caches.keys()")
