@@ -876,6 +876,34 @@ def test_theme_survives_reload(b, base):
     bg = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--card-bg').trim()")
     assert bg == "#16040d", bg
 
+def test_guessed_cards_never_return(b, base):
+    """Erratene Karten erscheinen in derselben Runde nicht noch einmal, auch bei drei Teams und
+    wenn eine erratene Karte (aus welchem Grund auch immer) wieder im offenen Stapel landet."""
+    settings = dict(DEFAULT_SETTINGS, teamCount=3, cardCount=12, roundTimer=[60, 60, 60])
+    page = new_page(b, base, settings)
+    setup_game(page, ["Anna", "Ben", "Clara", "Damian", "Emil", "Frida"], veto=False)
+    page.click("#startRoundBtn"); ok(page)
+    guessed = []
+    for _ in range(4):
+        guessed.append(page.text_content("#cardTerm"))
+        page.click("#btnCorrect")
+    # Stapel absichtlich beschädigen: erratene Karten zurück in den offenen Stapel legen
+    page.evaluate("""async () => { const { state } = await import('./js/state.js');
+        state.correctCards.flat().forEach(c => state.currentCards.push(c));
+        state.displayedCards = []; }""")
+    seen = []
+    for _ in range(12):
+        if page.locator("#guessedOverlay").count(): break
+        term = page.text_content("#cardTerm")
+        seen.append(term)
+        assert term not in guessed, (term, guessed)
+        page.click("#btnCorrect")
+    counted = page.evaluate("""async () => { const { state } = await import('./js/state.js');
+        const ids = state.correctCards.flat().map(c => c.id); return [ids.length, new Set(ids).size]; }""")
+    assert counted[0] == counted[1] == 12, counted
+    assert not page.errors, page.errors
+    page.context.close()
+
 def test_theme_fonts(b, base):
     """Designs mit eigener Schrift laden sie lokal; das Aquarium bleibt nach dem Neuladen erhalten."""
     for theme, font in [("geheim", "Special Elite"), ("comic", "Bangers"), ("kreide", "Gochi Hand"), ("wasser", "Baloo 2")]:

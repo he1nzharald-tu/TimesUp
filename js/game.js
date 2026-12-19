@@ -312,7 +312,14 @@ export function startRoundTimer() {
 export function skippedCardsReturn() {
     return getSettings().skipReturn?.[state.currentRound] !== "no";
 }
+// Karten, die in dieser Runde schon als erraten zählen (alle Teams)
+function guessedIdsThisRound() {
+    return new Set((state.correctCards || []).flat().filter(Boolean).map(card => card.id));
+}
 export function showNextCard() {
+    // Schutz: eine erratene Karte gehört nie mehr in den offenen Stapel dieser Runde
+    const guessed = guessedIdsThisRound();
+    if (guessed.size) state.currentCards = state.currentCards.filter(card => !guessed.has(card.id));
     let available = state.currentCards.filter(card => !state.displayedCards.includes(card.id));
     if (available.length === 0 && state.skippedThisTurn.length > 0 && skippedCardsReturn()) {
         // Stapel ist durch: übersprungene Karten kommen wieder nach oben
@@ -339,9 +346,17 @@ export function showNextCard() {
     updatePlayInfo();
     logCardShown();
 }
+// Liste der erratenen Karten des aktiven Teams (legt sie an, falls sie fehlt)
+function activeTeamCorrectCards() {
+    if (!Array.isArray(state.correctCards)) state.correctCards = [];
+    if (!Array.isArray(state.correctCards[state.activeTeamIndex])) state.correctCards[state.activeTeamIndex] = [];
+    return state.correctCards[state.activeTeamIndex];
+}
 export function handleCorrect() {
     if (!state.currentCard) return;
-    state.correctCards[state.activeTeamIndex].push(state.currentCard);
+    // schon erratene Karte (z. B. Doppeltipp) nicht ein zweites Mal zählen
+    if (guessedIdsThisRound().has(state.currentCard.id)) { showNextCard(); return; }
+    activeTeamCorrectCards().push(state.currentCard);
     logCorrect(state.currentCard);
     state.currentCards = state.currentCards.filter(card => !isSameCard(card, state.currentCard));
     state.showingExplanation = false;
@@ -353,9 +368,9 @@ export function markCurrentCardCorrectAfterTimer() {
     const cardStillOpen = state.currentCards.some(card => isSameCard(card, state.currentCard));
     if (!cardStillOpen) return false;
 
-    const alreadyCounted = state.correctCards[state.activeTeamIndex].some(card => isSameCard(card, state.currentCard));
+    const alreadyCounted = guessedIdsThisRound().has(state.currentCard.id);
     if (!alreadyCounted) {
-        state.correctCards[state.activeTeamIndex].push(state.currentCard);
+        activeTeamCorrectCards().push(state.currentCard);
         logCorrect(state.currentCard);
     }
     state.currentCards = state.currentCards.filter(card => !isSameCard(card, state.currentCard));
@@ -791,7 +806,7 @@ export function showCardCorrectionScreen(guessedOverlay) {
     list.className = "correction-list";
 
     // Kopie für Manipulation
-    const guessed = [...state.correctCards[state.activeTeamIndex]];
+    const guessed = [...activeTeamCorrectCards()];
 
     guessed.forEach((card, idx) => {
         const li = document.createElement("li");
@@ -804,9 +819,9 @@ export function showCardCorrectionScreen(guessedOverlay) {
 
         // Karte war doch nicht (regelgerecht) erraten: zurück in den Stapel, bei Regelverstoß zusätzlich Punktabzug
         const takeBack = asRuleViolation => {
-            state.correctCards[state.activeTeamIndex] = state.correctCards[state.activeTeamIndex].filter(c => c !== card);
+            state.correctCards[state.activeTeamIndex] = activeTeamCorrectCards().filter(c => !isSameCard(c, card));
             logUncorrect(card);
-            state.currentCards.push(card);
+            if (!state.currentCards.some(c => isSameCard(c, card))) state.currentCards.push(card);
             if (asRuleViolation) {
                 state.teamMistakes[state.activeTeamIndex] = (state.teamMistakes[state.activeTeamIndex] || 0) + 1;
             }
