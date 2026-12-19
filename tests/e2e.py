@@ -609,15 +609,19 @@ def test_update_banner(b, base_unused):
         # neue Version veröffentlichen
         sw = (root / "service-worker.js").read_text()
         (root / "service-worker.js").write_text(re.sub(r"CACHE_VERSION = '[^']+'", "CACHE_VERSION = 'test-neu'", sw))
-        # Update anstoßen; auf langsamen CI-Rechnern ggf. mehrfach (Installation lädt alle App-Dateien)
-        for attempt in range(4):
-            pg.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => null)")
-            try:
-                pg.wait_for_selector("#updateBanner:not([hidden])", timeout=15000)
+        # Update anstoßen und warten, bis die neue Version installiert ist. Auf langsamen CI-Rechnern
+        # dauert die Installation (lädt alle App-Dateien) mitunter lange: bis zu 3 Minuten warten,
+        # ein neues update() nur, wenn gerade keine Version installiert wird oder wartet.
+        state_js = "navigator.serviceWorker.getRegistration().then(r => r.waiting ? 'waiting' : r.installing ? 'installing' : 'none')"
+        for _ in range(90):
+            st = pg.evaluate(state_js)
+            if st == "waiting":
                 break
-            except Exception:
-                if attempt == 3:
-                    raise
+            if st == "none":
+                pg.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => null)")
+            pg.wait_for_timeout(2000)
+        assert pg.evaluate(state_js) == "waiting", "neue Version wurde nicht installiert"
+        pg.wait_for_selector("#updateBanner:not([hidden])", timeout=10000)
         assert pg.locator("#updateBanner").is_visible()
         old = pg.evaluate("caches.keys()")
         assert sorted(old) == ["timesup-test-alt", "timesup-test-neu"], old

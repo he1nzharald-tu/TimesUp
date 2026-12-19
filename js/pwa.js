@@ -59,17 +59,24 @@ export function initServiceWorker() {
     navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" })
         .then(registration => {
             const hasController = () => !!navigator.serviceWorker.controller;
-            if (registration.waiting && hasController()) showUpdateBanner(registration.waiting);
+            // Wartet schon eine neue Version? Dann den Hinweis zeigen (auch wenn ein Ereignis verpasst wurde)
+            const checkWaiting = () => {
+                if (registration.waiting && hasController()) showUpdateBanner(registration.waiting);
+            };
+            checkWaiting();
             registration.addEventListener("updatefound", () => {
                 const worker = registration.installing;
                 if (!worker) return;
                 worker.addEventListener("statechange", () => {
                     if (worker.state === "installed" && hasController()) showUpdateBanner(worker);
                 });
+                if (worker.state === "installed") checkWaiting();
             });
             // Installierte Apps bleiben lange offen: beim Zurückkehren nach Updates schauen
             document.addEventListener("visibilitychange", () => {
-                if (document.visibilityState === "visible") registration.update().catch(() => {});
+                if (document.visibilityState !== "visible") return;
+                checkWaiting();
+                registration.update().then(checkWaiting).catch(() => {});
             });
         })
         .catch(err => console.error("Service Worker konnte nicht registriert werden:", err));
